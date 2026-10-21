@@ -24,7 +24,8 @@ running KeePass. Values of protected fields (Password, fields the user protected
 reference) are never returned to you, by design: do not try to obtain, print, transform or store them. Unprotected
 fields (Title, UserName, URL, Notes, ...) are not secret; list_fields shows their values.
 To use a value, call run_with_secrets with the command and a mapping of environment variable names to entry
-references; the command reads the variables ($env:NAME in PowerShell, %NAME% in cmd, $NAME in bash). Values of
+references; the command reads the variables ($env:NAME in PowerShell, %NAME% in cmd, $NAME in bash and wsl). Use
+shell wsl, with a Linux path as cwd, for commands that belong in WSL (for example when you work in WSL). Values of
 protected fields are masked as ***NAME*** in the returned output. Entry references are an entry UUID (32 hex
 digits) or a name tag of the entry, optionally followed by #FieldName (default Password). Use list_entries and
 list_fields to find references. Never put a protected value into a file, a command line argument visible to other
@@ -109,8 +110,8 @@ def run_with_secrets(command: str, secrets: Dict[str, str], shell: str = "powers
     command: script text for the shell; read values from the variables, never inline them.
     secrets: environment variable name -> entry reference: "<uuid or name tag>" (Password) or
         "<uuid or name tag>#<FieldName>", e.g. {"PGPASSWORD": "app-db-user", "DB_HOST": "app-db-user#HOST"}.
-    shell: powershell (default), pwsh, cmd or bash (Git Bash).
-    cwd: working directory (absolute path); default is the server's working directory.
+    shell: powershell (default), pwsh, cmd, bash (Git Bash) or wsl (bash login shell in WSL).
+    cwd: working directory (absolute path, a Linux path with wsl); default is the server's working directory.
     timeout_seconds: the process tree is killed after this time.
     """
     try:

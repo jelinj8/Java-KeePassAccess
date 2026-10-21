@@ -10,6 +10,7 @@ prints a value.
 import codecs
 import os
 import re
+import shlex
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -20,8 +21,9 @@ from ._protocol import PASSWORD
 
 ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 BASH_ENV = "KEEPASS_MCP_BASH"
+WSL_DISTRO_ENV = "KEEPASS_MCP_WSL_DISTRO"
 MAX_OUTPUT_CHARS = 20000
-SHELLS = ("powershell", "pwsh", "cmd", "bash")
+SHELLS = ("powershell", "pwsh", "cmd", "bash", "wsl")
 
 # PowerShell writes to a redirected stdout in the console (OEM) codepage by default; switch it to UTF-8.
 _PS_PREFIX = ("[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
@@ -138,8 +140,31 @@ def _git_bash() -> str:
     raise ValueError(f"Git Bash not found; set {BASH_ENV} to bash.exe")
 
 
+def wsl_argv(command: str, cwd: Optional[str] = None) -> List[str]:
+    """bash in WSL (distro from KEEPASS_MCP_WSL_DISTRO, else the default one), as a login shell so that the
+    profile's PATH applies; cwd is a Linux path. --exec keeps wsl.exe from passing the command through its own
+    shell once more. The cd is done by bash: wsl.exe --cd only warns about a missing directory and runs the
+    command in / anyway."""
+    argv = ["wsl.exe"]
+    distro = os.environ.get(WSL_DISTRO_ENV, "").strip()
+    if distro:
+        argv += ["-d", distro]
+    if cwd:
+        command = f"cd -- {shlex.quote(cwd)} || exit 1\n{command}"
+    return argv + ["--exec", "bash", "-lc", command]
+
+
+def wsl_env(env: Mapping[str, str], names: Collection[str]) -> Dict[str, str]:
+    """WSL gets only the Windows variables listed in WSLENV; /u passes them as they are (no path translation).
+    WSL_UTF8 makes wsl.exe write its own messages in UTF-8 instead of UTF-16."""
+    listed = [item for item in env.get("WSLENV", "").split(":") if item]
+    present = {item.split("/")[0] for item in listed}
+    listed += [f"{name}/u" for name in sorted(names) if name not in present]
+    return dict(env, WSLENV=":".join(listed), WSL_UTF8="1")
+
+
 def shell_argv(shell: str, command: str) -> List[str]:
-    """Non-interactive invocation, so no shell history is written."""
+    """Non-interactive invocation, so no shell history is written. For wsl see wsl_argv."""
     if shell == "powershell":
         return ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", _PS_PREFIX + command]
     if shell == "pwsh":
@@ -148,6 +173,8 @@ def shell_argv(shell: str, command: str) -> List[str]:
         return ["cmd.exe", "/d", "/s", "/c", command]
     if shell == "bash":
         return [_git_bash(), "-c", command]
+    if shell == "wsl":
+        return wsl_argv(command)
     raise ValueError(f"unknown shell '{shell}', expected one of {', '.join(SHELLS)}")
 
 
@@ -162,12 +189,18 @@ class RunResult:
 
 def run(command: str, values: Mapping[str, str], shell: str = "powershell", cwd: str = None,
         timeout_seconds: float = 120, masked: Optional[Collection[str]] = None) -> RunResult:
-    """masked: names of the variables whose values are masked in the output; None masks all."""
-    argv = shell_argv(shell, command)
-    if cwd and not os.path.isdir(cwd):
-        raise ValueError(f"working directory does not exist: {cwd}")
+    """masked: names of the variables whose values are masked in the output; None masks all. With shell wsl, cwd
+    is a Linux path, checked by wsl.exe itself."""
     env = dict(os.environ)
     env.update(values)
+    if shell == "wsl":
+        argv = wsl_argv(command, cwd)
+        env = wsl_env(env, values)
+        cwd = None
+    else:
+        argv = shell_argv(shell, command)
+        if cwd and not os.path.isdir(cwd):
+            raise ValueError(f"working directory does not exist: {cwd}")
     proc = subprocess.Popen(argv, cwd=cwd or None, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE)
     timed_out = False

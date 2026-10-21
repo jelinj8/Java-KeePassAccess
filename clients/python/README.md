@@ -33,7 +33,7 @@ report protection, every value is masked and none is shown.
 | `keepass_status` | is KeePass running, how many databases are unlocked | allow |
 | `list_entries` | UUID, title, user name (unless protected; tells apart entries with the same title) and name tags of the shared entries | allow |
 | `list_fields` | fields of an entry: value of each unprotected field, `protected (set)` / `protected (empty)` for the others | allow |
-| `run_with_secrets` | runs a command (`powershell`, `pwsh`, `cmd` or Git `bash`) with `{"VAR": "<ref>[#Field]"}` as environment variables; returns exit code and masked output | **ask** |
+| `run_with_secrets` | runs a command (`powershell`, `pwsh`, `cmd`, Git `bash` or `wsl`) with `{"VAR": "<ref>[#Field]"}` as environment variables; returns exit code and masked output | **ask** |
 
 Example call:
 
@@ -89,6 +89,21 @@ https://github.com/jelinj8/Java-KeePassAccess/tree/main/clients/python"). Window
 
 5. **Updating.** `uvx` caches the installed version; run the command from step 2 once by hand with `--refresh`
    after `uvx` to fetch the newest one.
+
+### WSL
+
+The pipe accepts only Windows processes of the user, so the server itself always runs on Windows. Claude Code
+running in WSL starts it through WSL interop with the Windows `uvx.exe` (as a full path or found on the Windows
+`PATH`):
+
+```
+claude mcp add -s user keepass-access -- uvx.exe --from "keepass-access[mcp] @ git+https://github.com/jelinj8/Java-KeePassAccess#subdirectory=clients/python" keepass-access-mcp
+```
+
+`run_with_secrets` with `"shell": "wsl"` runs the command in WSL as `bash -lc` (a login shell, so `~/.profile`
+sets `PATH`); `cwd` is then a Linux path. The values reach WSL through `WSLENV` (with the `/u` flag, no path
+translation) and stay in the environment of that one process tree. The default distribution is used unless
+`KEEPASS_MCP_WSL_DISTRO` is set in the server's environment (`claude mcp add -e KEEPASS_MCP_WSL_DISTRO=Ubuntu-24.04 ...`).
 
 ### Security notes
 

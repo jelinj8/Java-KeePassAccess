@@ -1,4 +1,5 @@
 import os
+import subprocess
 import sys
 import time
 
@@ -147,6 +148,66 @@ def test_run_cwd(tmp_path):
 def test_run_bad_cwd():
     with pytest.raises(ValueError, match="does not exist"):
         runner.run("echo", {"P": "x"}, "cmd", r"C:\does\not\exist\anywhere")
+
+
+def test_wsl_argv(monkeypatch):
+    monkeypatch.delenv(runner.WSL_DISTRO_ENV, raising=False)
+    assert runner.wsl_argv("echo $P") == ["wsl.exe", "--exec", "bash", "-lc", "echo $P"]
+    monkeypatch.setenv(runner.WSL_DISTRO_ENV, "Ubuntu-24.04")
+    assert runner.wsl_argv("true", "/home/u/my proj") == ["wsl.exe", "-d", "Ubuntu-24.04", "--exec", "bash", "-lc",
+                                                          "cd -- '/home/u/my proj' || exit 1\ntrue"]
+
+
+def test_wsl_env_appends_to_existing_wslenv():
+    env = runner.wsl_env({"WSLENV": "USERPROFILE/p:P/u", "P": "x", "H": "y"}, {"P", "H"})
+    assert env["WSLENV"] == "USERPROFILE/p:P/u:H/u"
+    assert env["WSL_UTF8"] == "1" and env["P"] == "x"
+
+
+def test_wsl_env_without_existing_wslenv():
+    assert runner.wsl_env({}, {"B", "A"})["WSLENV"] == "A/u:B/u"
+
+
+def _wsl_available():
+    if sys.platform != "win32":
+        return False
+    try:
+        return subprocess.run(runner.wsl_argv("true"), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, timeout=60).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+wsl = pytest.mark.skipif(not _wsl_available(), reason="WSL not available")
+
+
+@wsl
+def test_run_wsl_masks_and_propagates_exit_code():
+    result = runner.run('echo "pw=$P host=$H" >&2; exit 5', {"P": PASSWORD, "H": "db.example.org"}, "wsl",
+                        masked={"P"})
+    assert result.exit_code == 5
+    assert "pw=***P*** host=db.example.org" in result.stderr and PASSWORD not in result.stderr
+
+
+@wsl
+def test_run_wsl_cwd_is_linux_path():
+    result = runner.run("pwd", {"P": "zzzz"}, "wsl", "/tmp")
+    assert result.stdout.strip() == "/tmp"
+
+
+@wsl
+def test_run_wsl_bad_cwd_does_not_run():
+    result = runner.run("echo ran", {"P": "zzzz"}, "wsl", "/does/not/exist/anywhere")
+    assert result.exit_code == 1 and "ran" not in result.stdout
+
+
+@wsl
+def test_run_wsl_timeout():
+    start = time.monotonic()
+    result = runner.run("echo $P; sleep 30", {"P": PASSWORD}, "wsl", timeout_seconds=3)
+    assert result.timed_out
+    assert time.monotonic() - start < 20
+    assert PASSWORD not in result.stdout
 
 
 def test_unknown_shell():
