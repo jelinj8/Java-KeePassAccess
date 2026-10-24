@@ -146,9 +146,10 @@ Same API and errors as the Java client (`KeePassAccessError`, an `OSError`, with
 
 `keepass-access-mcp` lets Claude and other AI assistants use shared entries in commands **without the secret
 values entering the conversation, the transcript or a shell history**: the assistant names references
-(`app-db-user#Password`), the server runs the command with the values in environment variables and returns the
-output with the values of protected fields masked as `***NAME***`. Read-only tools list entries and fields;
-unprotected values (URL, UserName, ...) are shown, protected ones never.
+(`app-db-user#Password`, or `<title> | <uuid>` for an entry without a name tag, so that the approval prompt shows
+which entry is used; the title is verified), the server runs the command with the values in environment variables
+and returns the output with the values of protected fields masked as `***NAME***`. Read-only tools list entries and
+fields; unprotected values (URL, UserName, ...) are shown, protected ones never.
 
 Setup, tools, permission rules and security notes: [clients/python/README.md](clients/python/README.md). The setup
 steps are written so Claude can follow them: point it to

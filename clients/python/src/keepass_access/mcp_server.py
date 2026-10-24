@@ -27,9 +27,11 @@ To use a value, call run_with_secrets with the command and a mapping of environm
 references; the command reads the variables ($env:NAME in PowerShell, %NAME% in cmd, $NAME in bash and wsl). Use
 shell wsl, with a Linux path as cwd, for commands that belong in WSL (for example when you work in WSL). Values of
 protected fields are masked as ***NAME*** in the returned output. Entry references are an entry UUID (32 hex
-digits) or a name tag of the entry, optionally followed by #FieldName (default Password). Use list_entries and
-list_fields to find references. Never put a protected value into a file, a command line argument visible to other
-processes, or a log, unless the user asked for exactly that."""
+digits) or a name tag of the entry, optionally followed by #FieldName (default Password). The user approves each
+run_with_secrets call and cannot tell entries apart by UUID, so write a UUID reference as "<entry title> | <uuid>",
+with the exact title from list_entries; the title is checked against the entry. Name tags are readable and need no
+title. Use list_entries and list_fields to find references. Never put a protected value into a file, a command line
+argument visible to other processes, or a log, unless the user asked for exactly that."""
 
 READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False)
 
@@ -108,19 +110,25 @@ def run_with_secrets(command: str, secrets: Dict[str, str], shell: str = "powers
     of protected fields masked.
 
     command: script text for the shell; read values from the variables, never inline them.
-    secrets: environment variable name -> entry reference: "<uuid or name tag>" (Password) or
-        "<uuid or name tag>#<FieldName>", e.g. {"PGPASSWORD": "app-db-user", "DB_HOST": "app-db-user#HOST"}.
+    secrets: environment variable name -> entry reference: "<name tag>" (Password), "<name tag>#<FieldName>",
+        or for an entry without a name tag "<entry title> | <uuid>[#<FieldName>]". A UUID needs the title in front,
+        so the user sees which entry the call uses; the title must match the entry. E.g. {"PGPASSWORD":
+        "app-db-user", "DB_HOST": "app-db-user#HOST", "API_KEY": "Tracker API | 3F2504E04F8911D39A0C0305E82C3301"}.
     shell: powershell (default), pwsh, cmd, bash (Git Bash) or wsl (bash login shell in WSL).
     cwd: working directory (absolute path, a Linux path with wsl); default is the server's working directory.
     timeout_seconds: the process tree is killed after this time.
     """
     try:
         values, masked = runner.resolve(connect(), secrets)
+        result = runner.run(command, values, shell, cwd, timeout_seconds, masked)
     except Locked:
         return "Not run: all KeePass databases are locked; ask the user to unlock one."
     except NotRunning:
         return "Not run: KeePass with the KeePassAccess plugin is not running for this user."
-    result = runner.run(command, values, shell, cwd, timeout_seconds, masked)
+    except (ValueError, KeePassAccessError) as e:
+        # returned, not raised: the MCP library hides an exception's message from the client ("Error executing
+        # tool"), and the assistant needs it to fix the call; the messages name references, never values
+        return f"Not run: {e}"
     visible = sorted(set(values) - masked)
     parts = [f"exit code: {result.exit_code}" + (" (killed after timeout)" if result.timed_out else ""),
              "masked in output (protected): " + (", ".join(sorted(masked)) or "none")]

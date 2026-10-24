@@ -99,6 +99,30 @@ def test_run_with_secrets_locked_does_not_run(server, tmp_path):
     assert text.startswith("Not run") and not marker.exists()
 
 
+def test_run_with_secrets_bare_uuid_refused_without_running(server, tmp_path):
+    """Through call_tool, as the client sees it: an error naming the fix, and the command never starts."""
+    marker = tmp_path / "ran"
+    result = str(asyncio.run(mcp_server.server.call_tool(
+        "run_with_secrets", {"command": f"New-Item '{marker}'", "secrets": {"P": UUID}})))
+    assert "Not run: " in result and "put the entry title in front" in result and not marker.exists()
+
+
+@pytest.mark.parametrize("secrets,expected", [
+    ({"P": f"Other | {UUID}"}, "does not match"),
+    ({"P": "missing"}, "Not run: "),
+    ({"bad name": "app-db-user"}, "invalid environment variable name"),
+])
+def test_run_with_secrets_reports_reference_errors(server, secrets, expected):
+    text = mcp_server.run_with_secrets("Write-Output x", secrets)
+    assert text.startswith("Not run: ") and expected in text
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows shells")
+def test_run_with_secrets_titled_uuid(server):
+    text = mcp_server.run_with_secrets("Write-Output \"$env:DB_HOST\"", {"DB_HOST": f"DB | {UUID}#HOST"})
+    assert "exit code: 0" in text and "db.example.org" in text
+
+
 def test_run_via_mcp_protocol(server):
     """Through the server's call_tool, as a client would."""
     result = asyncio.run(mcp_server.server.call_tool("list_fields", {"ref": "app-db-user"}))

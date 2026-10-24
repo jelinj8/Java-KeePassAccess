@@ -35,12 +35,23 @@ report protection, every value is masked and none is shown.
 | `list_fields` | fields of an entry: value of each unprotected field, `protected (set)` / `protected (empty)` for the others | allow |
 | `run_with_secrets` | runs a command (`powershell`, `pwsh`, `cmd`, Git `bash` or `wsl`) with `{"VAR": "<ref>[#Field]"}` as environment variables; returns exit code and masked output | **ask** |
 
+A reference is a name tag, or an entry UUID **with the entry title in front**: `<title> | <uuid>[#Field]`. You
+approve every `run_with_secrets` call, and a UUID does not tell you which entry it is; the title does. The server
+checks the title against the entry (ignoring case and repeated spaces) and refuses the call if it does not match,
+so a wrong label cannot make you approve a different entry. A bare UUID is refused with a message telling the
+assistant to add the title. Name tags are readable and need no title (one may be given, and is then checked too).
+Giving entries a name tag in KeePass (any tag besides `ExternalAccess`) keeps the calls shortest.
+
 Example call:
 
 ```json
 {"command": "psql -h $env:DB_HOST -U app -c 'select 1'",
- "secrets": {"PGPASSWORD": "app-db-user", "DB_HOST": "app-db-user#HOST"}}
+ "secrets": {"PGPASSWORD": "app-db-user", "DB_HOST": "app-db-user#HOST",
+             "API_KEY": "Tracker API | 3F2504E04F8911D39A0C0305E82C3301"}}
 ```
+
+Errors in a call (unknown entry or field, wrong title, invalid variable name, ...) come back as `Not run: <reason>`;
+the command is not started.
 
 ### Setup for Claude Code
 
@@ -113,7 +124,7 @@ translation) and stay in the environment of that one process tree. The default d
   assistant. Put secrets into Password or into a custom field with *Enable in-memory protection* turned on.
 - Masking protects against accidental echo such as verbose logs or error dumps. It cannot stop a command written to
   transform a value (reverse, base64, ...) before printing it, and derived data such as the length is not masked;
-  that is what the approval prompt is for.
+  that is what the approval prompt is for. The prompt names each entry by a name tag or its verified title.
 - Values are passed only through the environment of that one process tree, never on a command line. Commands run
   non-interactively, so no shell history is written.
 - KeePass serves only entries tagged `ExternalAccess`, only to the same Windows user, and only while a database is

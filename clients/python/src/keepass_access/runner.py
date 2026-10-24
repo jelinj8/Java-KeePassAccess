@@ -17,9 +17,11 @@ from dataclasses import dataclass
 from typing import Collection, Dict, List, Mapping, Optional, Set, Tuple
 
 from . import KeePassAccess
-from ._protocol import PASSWORD
+from ._protocol import PASSWORD, TITLE, is_uuid
 
 ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+# "<entry title> | <ref>[#Field]": the title is for the user who approves the call, checked against the entry
+LABEL_SEP = " | "
 BASH_ENV = "KEEPASS_MCP_BASH"
 WSL_DISTRO_ENV = "KEEPASS_MCP_WSL_DISTRO"
 MAX_OUTPUT_CHARS = 20000
@@ -41,6 +43,36 @@ def parse_secret_ref(spec: str) -> Tuple[str, str]:
     return ref, field or PASSWORD
 
 
+def parse_labeled_ref(spec: str) -> Tuple[Optional[str], str, str]:
+    """``[title | ]ref[#Field]`` -> (title or None, ref, field). Split at the last `` | `` so that a title may
+    contain it; the reference part may not."""
+    label, sep, rest = spec.rpartition(LABEL_SEP)
+    if not sep:
+        return (None,) + parse_secret_ref(spec)
+    label = label.strip()
+    if not label:
+        raise ValueError(f"empty entry title in '{spec}'")
+    return (label,) + parse_secret_ref(rest)
+
+
+def _same_title(a: str, b: str) -> bool:
+    return " ".join(a.split()).casefold() == " ".join(b.split()).casefold()
+
+
+def check_label(kp: KeePassAccess, label: Optional[str], ref: str, spec: str) -> None:
+    """A UUID tells the approving user nothing, so it needs the entry title in front of it; a given title must be
+    the entry's real one, so that a wrong label cannot make the user approve a different entry."""
+    if label is None:
+        if is_uuid(ref):
+            raise ValueError(f"'{spec}' is a bare UUID: put the entry title in front of it, as "
+                             f"'<title>{LABEL_SEP}{spec}', so the user sees which entry is used (list_entries shows "
+                             f"titles), or use a name tag of the entry")
+        return
+    title = kp.entry(ref).get(TITLE, "")
+    if not _same_title(label, title):
+        raise ValueError(f"'{spec}': title '{label}' does not match entry {ref}, whose title is '{title}'")
+
+
 def matched_field(fields: Mapping[str, str], name: str) -> Optional[str]:
     """The field name KeePassAccess.field() matches: exact first, then case-insensitive."""
     if name in fields:
@@ -55,15 +87,18 @@ def is_masked(kp: KeePassAccess, ref: str, field: str) -> bool:
 
 
 def resolve(kp: KeePassAccess, secrets: Mapping[str, str]) -> Tuple[Dict[str, str], Set[str]]:
-    """(environment variable name -> value, names of the variables to mask). All references are checked before
-    any value is used."""
+    """(environment variable name -> value, names of the variables to mask). All references and titles are checked
+    before any value is used."""
     if not secrets:
         raise ValueError("no secrets given")
-    parsed = {}
+    labeled = {}
     for name, spec in secrets.items():
         if not ENV_NAME.match(name):
             raise ValueError(f"invalid environment variable name '{name}'")
-        parsed[name] = parse_secret_ref(spec)
+        labeled[name] = parse_labeled_ref(spec)
+    for name, (label, ref, _) in labeled.items():
+        check_label(kp, label, ref, secrets[name])
+    parsed = {name: (ref, field) for name, (_, ref, field) in labeled.items()}
     values = {name: kp.field(ref, field) for name, (ref, field) in parsed.items()}
     masked = {name for name, (ref, field) in parsed.items() if is_masked(kp, ref, field)}
     return values, masked

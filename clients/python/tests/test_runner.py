@@ -6,7 +6,7 @@ import time
 import pytest
 
 from keepass_access import EntryNotFound, FieldNotFound, KeePassAccess, Locked, runner
-from conftest import PASSWORD
+from conftest import ENTRY, PASSWORD, PROTECTED, UUID, FakeTransport, entry_response
 
 windows = pytest.mark.skipif(sys.platform != "win32", reason="Windows shells")
 
@@ -25,6 +25,59 @@ def test_parse_secret_ref(spec, expected):
 def test_parse_secret_ref_invalid(spec):
     with pytest.raises(ValueError):
         runner.parse_secret_ref(spec)
+
+
+@pytest.mark.parametrize("spec,expected", [
+    ("app-db-user", (None, "app-db-user", "Password")),
+    (f"DB | {UUID}", ("DB", UUID, "Password")),
+    (f"  My DB  |  {UUID}#HOST ", ("My DB", UUID, "HOST")),
+    (f"A | B | {UUID}", ("A | B", UUID, "Password")),  # split at the last separator: the title may contain it
+    ("DB|app-db-user", (None, "DB|app-db-user", "Password")),  # only " | " with spaces separates
+])
+def test_parse_labeled_ref(spec, expected):
+    assert runner.parse_labeled_ref(spec) == expected
+
+
+@pytest.mark.parametrize("spec", [f" | {UUID}", "DB | ", "DB | #HOST"])
+def test_parse_labeled_ref_invalid(spec):
+    with pytest.raises(ValueError):
+        runner.parse_labeled_ref(spec)
+
+
+@pytest.mark.parametrize("spec", [UUID, f"{UUID}#HOST", UUID.lower()])
+def test_resolve_bare_uuid_needs_title(transport, spec):
+    with pytest.raises(ValueError, match="title"):
+        runner.resolve(KeePassAccess(transport), {"P": spec})
+    assert transport.requests == []  # refused before anything is read
+
+
+@pytest.mark.parametrize("spec", [f"DB | {UUID}", f"db | {UUID}", f"  DB  | {UUID}#HOST"])
+def test_resolve_uuid_with_matching_title(transport, spec):
+    values, _ = runner.resolve(KeePassAccess(transport), {"V": spec})
+    assert values["V"] in (PASSWORD, "db.example.org")
+
+
+def test_resolve_title_whitespace_insensitive():
+    t = FakeTransport({f"GET {UUID}\n": entry_response(dict(ENTRY, Title="My  Team DB"), PROTECTED)})
+    values, _ = runner.resolve(KeePassAccess(t), {"P": f"my team db | {UUID}"})
+    assert values == {"P": PASSWORD}
+
+
+@pytest.mark.parametrize("spec", [f"Other | {UUID}", "Other | app-db-user", "DBX | app-db-user#HOST"])
+def test_resolve_wrong_title_refused(transport, spec):
+    with pytest.raises(ValueError, match="does not match"):
+        runner.resolve(KeePassAccess(transport), {"P": spec})
+
+
+def test_resolve_validates_names_before_reading_titles(transport):
+    with pytest.raises(ValueError, match="variable name"):
+        runner.resolve(KeePassAccess(transport), {"P": f"DB | {UUID}", "bad name": "app-db-user"})
+    assert transport.requests == []
+
+
+def test_resolve_name_tag_with_title(transport):
+    values, masked = runner.resolve(KeePassAccess(transport), {"P": "DB | app-db-user"})
+    assert values == {"P": PASSWORD} and masked == {"P"}
 
 
 def test_resolve(transport):
