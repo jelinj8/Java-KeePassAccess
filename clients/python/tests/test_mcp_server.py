@@ -22,6 +22,19 @@ def test_tools_are_registered():
     assert not tools["run_with_secrets"].annotations.read_only_hint
 
 
+def test_run_with_secrets_purpose_first_and_required():
+    """The approval prompt shows the arguments in order: the purpose goes on top."""
+    tool = {t.name: t for t in asyncio.run(mcp_server.server.list_tools())}["run_with_secrets"]
+    assert next(iter(tool.input_schema["properties"])) == "purpose"
+    assert "purpose" in tool.input_schema["required"]
+
+
+def test_run_with_secrets_blank_purpose_does_not_run(server, tmp_path):
+    marker = tmp_path / "ran"
+    text = mcp_server.run_with_secrets("  ", f"New-Item '{marker}'", {"P": "app-db-user"})
+    assert text.startswith("Not run: give the purpose") and not marker.exists()
+
+
 def test_status(server):
     assert "1 unlocked" in mcp_server.keepass_status()
 
@@ -75,7 +88,7 @@ def test_list_fields_old_plugin_shows_no_values(server):
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows shells")
 def test_run_with_secrets_masks_only_protected(server):
-    text = mcp_server.run_with_secrets("Write-Output \"$env:DB_HOST $env:PGPASSWORD\"",
+    text = mcp_server.run_with_secrets("Test.", "Write-Output \"$env:DB_HOST $env:PGPASSWORD\"",
                                        {"PGPASSWORD": "app-db-user", "DB_HOST": "app-db-user#HOST"})
     assert "exit code: 0" in text
     assert "masked in output (protected): PGPASSWORD" in text
@@ -86,7 +99,7 @@ def test_run_with_secrets_masks_only_protected(server):
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows shells")
 def test_run_with_secrets_old_plugin_masks_all(server):
-    text = mcp_server.run_with_secrets("Write-Output \"$env:DB_HOST $env:PGPASSWORD\"",
+    text = mcp_server.run_with_secrets("Test.", "Write-Output \"$env:DB_HOST $env:PGPASSWORD\"",
                                        {"PGPASSWORD": "old-plugin", "DB_HOST": "old-plugin#HOST"})
     assert "masked in output (protected): DB_HOST, PGPASSWORD" in text
     assert "***DB_HOST*** ***PGPASSWORD***" in text
@@ -95,7 +108,7 @@ def test_run_with_secrets_old_plugin_masks_all(server):
 
 def test_run_with_secrets_locked_does_not_run(server, tmp_path):
     marker = tmp_path / "ran"
-    text = mcp_server.run_with_secrets(f"New-Item '{marker}'", {"P": "locked"})
+    text = mcp_server.run_with_secrets("Test.", f"New-Item '{marker}'", {"P": "locked"})
     assert text.startswith("Not run") and not marker.exists()
 
 
@@ -103,7 +116,7 @@ def test_run_with_secrets_bare_uuid_refused_without_running(server, tmp_path):
     """Through call_tool, as the client sees it: an error naming the fix, and the command never starts."""
     marker = tmp_path / "ran"
     result = str(asyncio.run(mcp_server.server.call_tool(
-        "run_with_secrets", {"command": f"New-Item '{marker}'", "secrets": {"P": UUID}})))
+        "run_with_secrets", {"purpose": "Test.", "command": f"New-Item '{marker}'", "secrets": {"P": UUID}})))
     assert "Not run: " in result and "put the entry title in front" in result and not marker.exists()
 
 
@@ -113,13 +126,13 @@ def test_run_with_secrets_bare_uuid_refused_without_running(server, tmp_path):
     ({"bad name": "app-db-user"}, "invalid environment variable name"),
 ])
 def test_run_with_secrets_reports_reference_errors(server, secrets, expected):
-    text = mcp_server.run_with_secrets("Write-Output x", secrets)
+    text = mcp_server.run_with_secrets("Test.", "Write-Output x", secrets)
     assert text.startswith("Not run: ") and expected in text
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows shells")
 def test_run_with_secrets_titled_uuid(server):
-    text = mcp_server.run_with_secrets("Write-Output \"$env:DB_HOST\"", {"DB_HOST": f"DB | {UUID}#HOST"})
+    text = mcp_server.run_with_secrets("Test.", "Write-Output \"$env:DB_HOST\"", {"DB_HOST": f"DB | {UUID}#HOST"})
     assert "exit code: 0" in text and "db.example.org" in text
 
 

@@ -23,7 +23,8 @@ Access to passwords and other fields of KeePass entries that the user shared (ta
 running KeePass. Values of protected fields (Password, fields the user protected in KeePass, values from a
 reference) are never returned to you, by design: do not try to obtain, print, transform or store them. Unprotected
 fields (Title, UserName, URL, Notes, ...) are not secret; list_fields shows their values.
-To use a value, call run_with_secrets with the command and a mapping of environment variable names to entry
+To use a value, call run_with_secrets with a purpose (one sentence for the user who approves the call: what the
+command does and why it needs the secrets), the command and a mapping of environment variable names to entry
 references; the command reads the variables ($env:NAME in PowerShell, %NAME% in cmd, $NAME in bash and wsl). Use
 shell wsl, with a Linux path as cwd, for commands that belong in WSL (for example when you work in WSL). Values of
 protected fields are masked as ***NAME*** in the returned output. Entry references are an entry UUID (32 hex
@@ -104,11 +105,13 @@ def list_fields(ref: str) -> str:
 
 
 @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=True))
-def run_with_secrets(command: str, secrets: Dict[str, str], shell: str = "powershell", cwd: Optional[str] = None,
-                     timeout_seconds: int = 120) -> str:
+def run_with_secrets(purpose: str, command: str, secrets: Dict[str, str], shell: str = "powershell",
+                     cwd: Optional[str] = None, timeout_seconds: int = 120) -> str:
     """Runs a command with KeePass values in environment variables; returns exit code and output, with the values
     of protected fields masked.
 
+    purpose: one sentence for the user who approves the call: what the command does and why it needs the secrets,
+        e.g. "Apply the pending database migrations to the staging database." Give it first.
     command: script text for the shell; read values from the variables, never inline them.
     secrets: environment variable name -> entry reference: "<name tag>" (Password), "<name tag>#<FieldName>",
         or for an entry without a name tag "<entry title> | <uuid>[#<FieldName>]". A UUID needs the title in front,
@@ -118,6 +121,8 @@ def run_with_secrets(command: str, secrets: Dict[str, str], shell: str = "powers
     cwd: working directory (absolute path, a Linux path with wsl); default is the server's working directory.
     timeout_seconds: the process tree is killed after this time.
     """
+    if not purpose.strip():
+        return "Not run: give the purpose, so the user who approves the call knows why it uses the secrets."
     try:
         values, masked = runner.resolve(connect(), secrets)
         result = runner.run(command, values, shell, cwd, timeout_seconds, masked)

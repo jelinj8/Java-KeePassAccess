@@ -33,7 +33,7 @@ report protection, every value is masked and none is shown.
 | `keepass_status` | is KeePass running, how many databases are unlocked | allow |
 | `list_entries` | UUID, title, user name (unless protected; tells apart entries with the same title) and name tags of the shared entries | allow |
 | `list_fields` | fields of an entry: value of each unprotected field, `protected (set)` / `protected (empty)` for the others | allow |
-| `run_with_secrets` | runs a command (`powershell`, `pwsh`, `cmd`, Git `bash` or `wsl`) with `{"VAR": "<ref>[#Field]"}` as environment variables; returns exit code and masked output | **ask** |
+| `run_with_secrets` | with a `purpose` shown to you on approval, runs a command (`powershell`, `pwsh`, `cmd`, Git `bash` or `wsl`) with `{"VAR": "<ref>[#Field]"}` as environment variables; returns exit code and masked output | **ask** |
 
 A reference is a name tag, or an entry UUID **with the entry title in front**: `<title> | <uuid>[#Field]`. You
 approve every `run_with_secrets` call, and a UUID does not tell you which entry it is; the title does. The server
@@ -42,15 +42,20 @@ so a wrong label cannot make you approve a different entry. A bare UUID is refus
 assistant to add the title. Name tags are readable and need no title (one may be given, and is then checked too).
 Giving entries a name tag in KeePass (any tag besides `ExternalAccess`) keeps the calls shortest.
 
+Each call also carries a required `purpose`: one sentence saying what the command does and why it needs the
+secrets. It is the first argument, so it is at the top of the approval prompt; a call with an empty purpose is
+refused.
+
 Example call:
 
 ```json
-{"command": "psql -h $env:DB_HOST -U app -c 'select 1'",
+{"purpose": "Check that the app database accepts the app user's login.",
+ "command": "psql -h $env:DB_HOST -U app -c 'select 1'",
  "secrets": {"PGPASSWORD": "app-db-user", "DB_HOST": "app-db-user#HOST",
              "API_KEY": "Tracker API | 3F2504E04F8911D39A0C0305E82C3301"}}
 ```
 
-Errors in a call (unknown entry or field, wrong title, invalid variable name, ...) come back as `Not run: <reason>`;
+Errors in a call (empty purpose, unknown entry or field, wrong title, invalid variable name, ...) come back as `Not run: <reason>`;
 the command is not started.
 
 ### Setup for Claude Code
